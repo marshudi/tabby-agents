@@ -124,7 +124,7 @@ npm test        # needs git on PATH
 
 The tests cover socket access, state tracking against recorded Claude Code sessions, tab decoration, git parsing and operations on a real repository, the watcher and the CLI. CI runs them on Windows and Linux.
 
-Tabby provides Angular, rxjs and the `tabby-*` packages at runtime, so they are webpack externals and optional peer dependencies: Tabby would otherwise install a second copy next to the plugin.
+Tabby provides Angular, rxjs and the `tabby-*` packages at runtime, so they are webpack externals and only dev dependencies: the published package declares no dependencies, so Tabby never installs a second copy next to the plugin.
 
 ### Try a build without publishing
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+### Changed
+
+- The package declares no dependencies of any kind. Angular, rxjs and the `tabby-*` packages were optional peer dependencies, which npm never installed but which dependency scanners counted as part of the package. Tabby still provides them at runtime, as before.
+- The README has install steps and screenshots.
+
 ## 0.2.0
 
 First release as a standalone plugin.

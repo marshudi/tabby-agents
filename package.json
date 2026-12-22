@@ -1,6 +1,6 @@
 {
   "name": "tabby-agents",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Agent awareness for Tabby: tracks Claude Code, Codex, Gemini and other CLI agents across tabs and panes",
   "homepage": "https://github.com/marshudi/tabby-agents#readme",
   "repository": {
@@ -29,54 +29,6 @@
   ],
   "author": "Mohammed Al-Marshudi",
   "license": "MIT",
-  "peerDependencies": {
-    "@angular/common": "^15",
-    "@angular/core": "^15",
-    "@angular/forms": "^15",
-    "@angular/platform-browser": "^15",
-    "@ng-bootstrap/ng-bootstrap": "^14",
-    "ngx-toastr": "^16",
-    "rxjs": "^7",
-    "tabby-core": "*",
-    "tabby-local": "*",
-    "tabby-settings": "*",
-    "tabby-terminal": "*"
-  },
-  "peerDependenciesMeta": {
-    "@angular/common": {
-      "optional": true
-    },
-    "@angular/core": {
-      "optional": true
-    },
-    "@angular/forms": {
-      "optional": true
-    },
-    "@angular/platform-browser": {
-      "optional": true
-    },
-    "@ng-bootstrap/ng-bootstrap": {
-      "optional": true
-    },
-    "ngx-toastr": {
-      "optional": true
-    },
-    "rxjs": {
-      "optional": true
-    },
-    "tabby-core": {
-      "optional": true
-    },
-    "tabby-local": {
-      "optional": true
-    },
-    "tabby-settings": {
-      "optional": true
-    },
-    "tabby-terminal": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@angular/animations": "^15",
     "@angular/common": "^15",
