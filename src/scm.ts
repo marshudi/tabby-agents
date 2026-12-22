@@ -244,7 +244,7 @@ export class AgentsScmComponent implements OnDestroy {
     }
 
     openFile (r: RepoState, f: FileChange): void {
-        void this.platform.openExternal(pathToFileURL(path.join(r.repo.root, f.path)).href)
+        this.platform.openExternal(pathToFileURL(path.join(r.repo.root, f.path)).href)
     }
 
     /** Throws away unstaged changes after asking: tracked files go back to their staged or committed version, untracked files are deleted */

@@ -2,6 +2,12 @@
 
 Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI and Aider in every tab and split pane.
 
+## Install
+
+Settings > Plugins > search "agents" > Install > restart Tabby.
+
+Upgrading from 0.1? See the [changelog](CHANGELOG.md): tab logos and colors are now opt-in, and panes can no longer prompt each other.
+
 ## Features
 
 - **Tab logo and color** (both opt-in, Settings > Agents): the agent's logo with a status dot replaces the tab icon, and the tab color shows the most urgent state among its panes: blocked (red), done (green) or working (amber). Your own icons and colors come back when the agent exits or you turn the setting off. While they are off, the plugin never touches your tabs' icons or colors, nor Tabby's own tab icon setting.
@@ -80,15 +86,32 @@ A pane can only address itself: another pane's id answers `no such pane`.
 ## Development
 
 ```sh
-yarn install --ignore-scripts   # in the repo root, app/, tabby-core, tabby-terminal, tabby-local, tabby-settings
-cd tabby-agents
-../node_modules/.bin/webpack    # build
-npm test                        # unit and integration tests (needs git on PATH)
+npm install
+npm run build
+npm run lint
+npm test        # needs git on PATH
 ```
 
-The tests also run as part of the repo's `npm run test:unit`. They cover state transitions, screen reading, git parsing and operations on a real repository, the watcher, socket authentication and the CLI, and pass on Windows and Linux.
+The tests cover socket access, state tracking against recorded Claude Code sessions, tab decoration, git parsing and operations on a real repository, the watcher and the CLI. CI runs them on Windows and Linux.
 
-Install by copying `package.json`, `dist` and `bin` to `%APPDATA%/tabby/plugins/node_modules/tabby-agents` (`~/.config/tabby/plugins/node_modules/` on Linux, `~/Library/Application Support/tabby/plugins/node_modules/` on macOS).
+Tabby provides Angular, rxjs and the `tabby-*` packages at runtime, so they are webpack externals and optional peer dependencies: Tabby would otherwise install a second copy next to the plugin.
+
+### Try a build without publishing
+
+Tabby loads plugins from `%APPDATA%\tabby\plugins\node_modules` (`~/.config/tabby/plugins/node_modules` on Linux, `~/Library/Application Support/tabby/plugins/node_modules` on macOS). In PowerShell, from this folder:
+
+```powershell
+npm run build
+$dest = "$env:APPDATA\tabby\plugins\node_modules\tabby-agents"
+New-Item -ItemType Directory -Force $dest | Out-Null
+Copy-Item package.json, dist, bin -Destination $dest -Recurse -Force
+```
+
+Then restart Tabby. `TABBY_PLUGINS` is no good for this on Windows: Tabby splits it at every `:`, including the one in `C:\`.
+
+### Release
+
+Update `version` and `CHANGELOG.md`, then push a matching `v*` tag. CI publishes to npm with provenance, using the `NPM_TOKEN` repository secret.
 
 ### Layout
 
