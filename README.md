@@ -2,9 +2,24 @@
 
 Agent awareness for Tabby. Tracks Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI and Aider in every tab and split pane.
 
+[![npm](https://img.shields.io/npm/v/tabby-agents)](https://www.npmjs.com/package/tabby-agents)
+
+![Side panel with agents grouped by repository, next to split terminals](docs/images/panel.png)
+
 ## Install
 
-Settings > Plugins > search "agents" > Install > restart Tabby.
+You need [Tabby](https://tabby.sh) and [Node.js](https://nodejs.org) (on `PATH`; the Claude Code hooks run `node`).
+
+1. In Tabby: Settings > Plugins > search **agents** > Install **tabby-agents** > restart Tabby.
+
+   ![tabby-agents (listed as "agents") in Tabby's plugin manager](docs/images/install.png)
+
+2. Using Claude Code? Settings > Agents > Claude Code > **Install**, then restart running Claude Code sessions. Optional, but questions are detected more reliably with hooks.
+
+   ![Settings > Agents with the Claude Code hooks section](docs/images/settings.png)
+
+3. Optional: turn on tab logos and colors in Settings > Agents, and set up [notifications](#notifications).
+4. Start an agent in any tab and open the side panel with the toolbar robot button or Ctrl-Alt-P.
 
 Upgrading from 0.1? See the [changelog](CHANGELOG.md): tab logos and colors are now opt-in, panes can no longer prompt each other, and the CLI is now called `tabby-agents`.
 
@@ -17,6 +32,8 @@ Like every Tabby plugin, this one runs inside Tabby with your user's full permis
   - agents grouped by repository and worktree, with their state, current or last activity, and the files their last turn changed
   - source control for the active terminal's repository and every agent's: staged and unstaged changes, stage/unstage, discard (asks first), show in folder, commit (Ctrl+Enter; "Commit all" when nothing is staged), and a VS Code style sync button on each repository (pull, then push, with incoming ↓ and outgoing ↑ counts; Publish for a branch without an upstream). It can also sync after each commit (Settings > Agents > Sync after commit, off by default). It can fetch in the background so the incoming count stays current (Settings > Agents > Auto fetch, off by default)
 - **Diff view**: click a file for its diff with old/new line numbers and colored added/removed lines.
+
+  ![Diff view of a file an agent changed](docs/images/diff.png)
 - **Per-turn changes**: each turn's changes are measured with a snapshot of the working tree on a temporary copy of the index. Your real index is never touched. Untracked files over 1 MB are left out (unless they were measured when the turn started), and a repository at your home folder (dotfiles) is not measured. The snapshot stores the files it measured in `.git/objects` like `git add` would, unreferenced, so `git gc` removes them in time; keep secrets in ignored files.
 - **Hotkeys**: Ctrl-Alt-A jumps to the next agent that needs you (blocked first, then oldest), Ctrl-Alt-L searches agents (and sends one prompt to all idle agents).
 - **Settings → Agents**: display toggles, per-agent switches, Claude Code hook install/remove, custom review command.
