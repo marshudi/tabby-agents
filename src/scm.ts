@@ -1,5 +1,4 @@
 import * as path from 'path'
-import { pathToFileURL } from 'url'
 import { ChangeDetectorRef, Component, OnDestroy } from '@angular/core'
 import { EMPTY, Subscription, auditTime, distinctUntilChanged, interval, map, merge, startWith, switchMap } from 'rxjs'
 import { ToastrService } from 'ngx-toastr'
@@ -87,7 +86,7 @@ const LOADING_MIN_MS = 600
                     <div *ngFor="let f of section.list" class="file" [class.shown]="ui.isShown(key(r), f)" [title]="f.path" (click)="open(r, f)">
                         <span class="name" [ngClass]="'s-' + letter(f)">{{ base(f.path) }} <span class="dir">{{ dir(f.path) }}</span></span>
                         <span class="acts" (click)="$event.stopPropagation()">
-                            <a *ngIf="f.status !== 'D'" title="Open file" (click)="openFile(r, f)"><i class="fas fa-file-alt"></i></a>
+                            <a *ngIf="f.status !== 'D'" title="Show in folder" (click)="showFile(r, f)"><i class="fas fa-folder-open"></i></a>
                             <a *ngIf="!f.staged" title="Discard changes" (click)="discard(r, [f])"><i class="fas fa-undo"></i></a>
                             <a [title]="f.staged ? 'Unstage changes' : 'Stage changes'" (click)="toggle(r, [f], !f.staged)">
                                 <i class="fas" [class.fa-minus]="f.staged" [class.fa-plus]="!f.staged"></i>
@@ -243,8 +242,9 @@ export class AgentsScmComponent implements OnDestroy {
         return `${what}${f.staged ? ' · staged' : ''}`
     }
 
-    openFile (r: RepoState, f: FileChange): void {
-        this.platform.openExternal(pathToFileURL(path.join(r.repo.root, f.path)).href)
+    /** Shows the file in the file manager. Opening it could run it: Windows runs a .bat, .exe or even .js it is asked to open */
+    showFile (r: RepoState, f: FileChange): void {
+        this.platform.showItemInFolder(path.join(r.repo.root, f.path))
     }
 
     /** Throws away unstaged changes after asking: tracked files go back to their staged or committed version, untracked files are deleted */
@@ -387,6 +387,12 @@ export class AgentsScmComponent implements OnDestroy {
     private repoOf (cwd: string): Promise<Repo|null> {
         const cached = this.repoByCwd.get(cwd) ?? findRepo(cwd)
         this.repoByCwd.set(cwd, cached)
+        // A folder that is not a repository yet may become one (git init), so only repositories are remembered
+        void cached.then(repo => {
+            if (!repo) {
+                this.repoByCwd.delete(cwd)
+            }
+        })
         return cached
     }
 

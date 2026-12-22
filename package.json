@@ -15,7 +15,7 @@
   ],
   "main": "dist/index.js",
   "bin": {
-    "tabby-agent": "bin/tabby-agent.js"
+    "tabby-agents": "bin/tabby-agents.js"
   },
   "scripts": {
     "build": "webpack --color",

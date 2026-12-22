@@ -35,6 +35,7 @@ before(async () => {
     const element = { textContent: '' }
     Object.assign(globalThis, {
         window: globalThis,
+        addEventListener: () => null,
         __dirname: '/nonexistent/dist',
         document: { head: { appendChild: () => null }, createElement: () => element, hasFocus: () => true },
     })

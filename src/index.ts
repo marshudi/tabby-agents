@@ -32,8 +32,8 @@ class AgentsConfigProvider extends ConfigProvider {
             scmPollSeconds: 30,
             /** After a commit in the source control panel: ask, always or never sync (pull, then push); never leaves it to the Sync button */
             syncAfterCommit: 'never',
-            /** Minutes between background fetches of the panel's repositories, so the behind count is current; 0 turns it off */
-            autoFetchMinutes: 3,
+            /** Minutes between background fetches of the panel's repositories, so the behind count is current; 0 (the default) turns it off */
+            autoFetchMinutes: 0,
             tabIconsEnabled: false,
             panelOpen: false,
             enabled: Object.fromEntries(MANIFESTS.map(m => [m.id, true])),

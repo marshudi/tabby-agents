@@ -21,17 +21,103 @@ interface GitOptions {
     timeout?: number
 }
 
+let gitPath: string|undefined = undefined
+
+/**
+ * git's full path, from the absolute PATH entries only. Windows would otherwise try the working directory first,
+ * so a git.exe committed to a repository would run as soon as a terminal opened there (as would one in "." or an
+ * empty PATH entry elsewhere). NoDefaultCurrentDirectoryInExePath would also stop it, but only when set in Tabby's
+ * own environment, which every terminal inherits. Undefined when git is not installed.
+ */
+export function gitExecutable (): string|undefined {
+    const name = process.platform === 'win32' ? 'git.exe' : 'git'
+    gitPath ??= (process.env.PATH ?? '').split(path.delimiter)
+        .filter(dir => path.isAbsolute(dir))
+        .map(dir => path.join(dir, name))
+        .find(file => {
+            try {
+                fs.accessSync(file, fs.constants.X_OK)
+                return fs.statSync(file).isFile()
+            } catch {
+                return false
+            }
+        })
+    return gitPath
+}
+
+/**
+ * Options every call gets. Background reads must not take index.lock, or the user's and agents' own git commands
+ * could fail, and the repository's own config can't make a read run a program (fsmonitor); diffs also skip external
+ * diff tools and textconv filters.
+ */
+const SAFE = ['--no-optional-locks', '-c', 'core.fsmonitor=false']
+const NO_PROGRAMS = ['--no-ext-diff', '--no-textconv']
+
+/**
+ * File names as pathspecs that mean exactly that file: a file named "*" or "[ab]" must not stand for others.
+ * Per path rather than --literal-pathspecs, which git would pass on to the user's own hooks (lint-staged globs).
+ */
+const literal = (files: string[]): string[] => files.map(f => `:(literal)${f}`)
+
+/** Windows refuses command lines over 32K characters, so long file lists go to git in parts */
+const CHUNK_CHARS = 16_000
+
 /** Runs git without a shell; fails with git's own message */
 function git (cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
+    const executable = gitExecutable()
+    if (!executable) {
+        return Promise.reject(new Error('git was not found on PATH'))
+    }
     return new Promise((resolve, reject) => execFile(
-        // Background reads must not take index.lock, or the user's and agents' own git commands could fail
-        'git', ['--no-optional-locks', ...args],
+        executable, [...SAFE, ...args],
         { cwd, env: options.env && { ...process.env, ...options.env }, windowsHide: true, maxBuffer: 32 << 20, timeout: options.timeout },
         (error, stdout, stderr) => !error || options.diffExit && error.code === 1
             ? resolve(options.raw ? stdout : stdout.trim())
             : reject(new Error(stderr.trim() || error.message)),
     ))
 }
+
+/** Runs `run` on consecutive parts of `files` small enough for one command line */
+async function inChunks (files: string[], run: (part: string[]) => Promise<unknown>): Promise<void> {
+    let part: string[] = []
+    let size = 0
+    for (const file of files) {
+        if (part.length && size + file.length > CHUNK_CHARS) {
+            await run(part)
+            part = []
+            size = 0
+        }
+        part.push(file)
+        size += file.length + 3
+    }
+    if (part.length) {
+        await run(part)
+    }
+}
+
+const samePath = (a: string, b: string): boolean => process.platform === 'win32'
+    ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+    : path.resolve(a) === path.resolve(b)
+
+/** Whether a folder is the home folder, also when home is reached through a symlink (/home -> /var/home) */
+async function isHome (dir: string): Promise<boolean> {
+    const real = (p: string) => fs.promises.realpath(p).catch(() => p)
+    return samePath(await real(dir), await real(os.homedir()))
+}
+
+const exists = (file: string): boolean => {
+    try {
+        fs.lstatSync(file)
+        return true
+    } catch {
+        return false
+    }
+}
+
+/** Untracked files bigger than this are left out of a turn's snapshot: hashing them is slow and fills .git/objects */
+export const MAX_SNAPSHOT_FILE = 1 << 20
+/** A snapshot gives up after this long instead of hashing a huge tree */
+const SNAPSHOT_TIMEOUT = 60_000
 
 export async function findRepo (cwd: string): Promise<Repo|null> {
     try {
@@ -47,18 +133,41 @@ export async function findRepo (cwd: string): Promise<Repo|null> {
 }
 
 /**
- * The working tree (tracked and untracked files, honoring .gitignore) as a tree id.
- * Works on a copy of the index, so the real index and files are never touched,
- * and the copied stat cache means only changed files get hashed.
+ * The working tree (tracked files, and untracked ones up to MAX_SNAPSHOT_FILE honoring .gitignore) as a tree id.
+ * Works on a copy of the index in a private folder, so the real index and files are never touched,
+ * and the copied stat cache means only changed files get hashed. A repository at the home folder
+ * (dotfiles) is never measured: it would hash everything in it.
+ * `base`, the snapshot the turn started with: a file measured then stays measured however big it grew,
+ * or it would show as deleted.
  */
-export async function snapshot (repo: Repo): Promise<string> {
-    const index = path.join(os.tmpdir(), `tabby-agents-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.index`)
+export async function snapshot (repo: Repo, base?: string): Promise<string> {
+    if (await isHome(repo.root)) {
+        throw new Error('The home folder is not measured')
+    }
+    const deadline = Date.now() + SNAPSHOT_TIMEOUT
+    const temp = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tabby-agents-'))
+    const index = path.join(temp, 'index')
+    const options = (): GitOptions => ({ env: { GIT_INDEX_FILE: index }, timeout: Math.max(1, deadline - Date.now()) })
+    const add = (files: string[]) => git(repo.root, ['add', '--', ...literal(files)], options())
     try {
         await fs.promises.copyFile(path.join(repo.gitDir, 'index'), index).catch(() => null)
-        await git(repo.root, ['add', '-A'], { env: { GIT_INDEX_FILE: index } })
-        return await git(repo.root, ['write-tree'], { env: { GIT_INDEX_FILE: index } })
+        await git(repo.root, ['add', '-u'], options())
+        const untracked = (await git(repo.root, ['ls-files', '-z', '--others', '--exclude-standard'], { ...options(), raw: true })).split('\0').filter(Boolean)
+        // lstat: a symlink is stored as a link, so its own size counts (and a dangling one is still a file to git)
+        const sizes = await Promise.all(untracked.map(f => fs.promises.lstat(path.join(repo.root, f)).then(st => st.size, () => -1)))
+        const big = untracked.filter((_, i) => sizes[i] > MAX_SNAPSHOT_FILE)
+        const measured = base && big.length
+            ? new Set((await git(repo.root, ['ls-tree', '-r', '-z', '--name-only', base], { ...options(), raw: true })).split('\0'))
+            : new Set<string>()
+        const wanted = untracked.filter((f, i) => sizes[i] >= 0 && (sizes[i] <= MAX_SNAPSHOT_FILE || measured.has(f)))
+        // Builds and tests delete temporary files all the time: one gone since it was listed is skipped, not fatal
+        await inChunks(wanted, part => add(part).catch(() => {
+            const left = part.filter(f => exists(path.join(repo.root, f)))
+            return left.length ? add(left) : null
+        }))
+        return await git(repo.root, ['write-tree'], options())
     } finally {
-        fs.promises.unlink(index).catch(() => null)
+        fs.promises.rm(temp, { recursive: true, force: true }).catch(() => null)
     }
 }
 
@@ -90,8 +199,8 @@ export function parseNameStatus (out: string, counts: Map<string, LineCount>): F
 /** Changed files between two trees with their status and line counts (binary files count 0 lines) */
 export async function fileChanges (repo: Repo, from: string, to: string): Promise<FileChange[]> {
     const [status, stats] = await Promise.all([
-        git(repo.root, ['diff', '--no-renames', '-z', '--name-status', from, to], { raw: true }),
-        git(repo.root, ['diff', '--no-renames', '-z', '--numstat', from, to], { raw: true }),
+        git(repo.root, ['diff', ...NO_PROGRAMS, '--no-renames', '-z', '--name-status', from, to], { raw: true }),
+        git(repo.root, ['diff', ...NO_PROGRAMS, '--no-renames', '-z', '--numstat', from, to], { raw: true }),
     ])
     return parseNameStatus(status, parseNumstat(stats))
 }
@@ -101,7 +210,7 @@ export function totals (files: FileChange[]): DiffStat {
 }
 
 export function filePatch (repo: Repo, from: string, to: string, file: string): Promise<string> {
-    return git(repo.root, ['diff', '--no-color', '--no-renames', from, to, '--', file])
+    return git(repo.root, ['diff', ...NO_PROGRAMS, '--no-color', '--no-renames', from, to, '--', ...literal([file])])
 }
 
 export function formatStat (s: DiffStat): string {
@@ -152,9 +261,9 @@ export function parseStatus (out: string, stagedCounts: Map<string, LineCount>, 
 export async function workingChanges (repo: Repo): Promise<WorkingChanges> {
     const [out, unstaged, staged] = await Promise.all([
         git(repo.root, ['status', '--porcelain=v1', '-z', '--branch', '--untracked-files=all', '--no-renames'], { raw: true }),
-        git(repo.root, ['diff', '--numstat', '-z', '--no-renames'], { raw: true }),
+        git(repo.root, ['diff', ...NO_PROGRAMS, '--numstat', '-z', '--no-renames'], { raw: true }),
         // Fails before the first commit (no HEAD to compare the index with)
-        git(repo.root, ['diff', '--cached', '--numstat', '-z', '--no-renames'], { raw: true }).catch(() => ''),
+        git(repo.root, ['diff', ...NO_PROGRAMS, '--cached', '--numstat', '-z', '--no-renames'], { raw: true }).catch(() => ''),
     ])
     return parseStatus(out, parseNumstat(staged), parseNumstat(unstaged))
 }
@@ -162,19 +271,19 @@ export async function workingChanges (repo: Repo): Promise<WorkingChanges> {
 /** Diff of one working tree file: staged (index vs HEAD), unstaged (files vs index) or a new untracked file */
 export function workingPatch (repo: Repo, f: FileChange): Promise<string> {
     if (f.untracked) {
-        return git(repo.root, ['diff', '--no-color', '--no-index', '--', '/dev/null', f.path], { diffExit: true })
+        return git(repo.root, ['diff', ...NO_PROGRAMS, '--no-color', '--no-index', '--', '/dev/null', f.path], { diffExit: true })
     }
-    return git(repo.root, ['diff', '--no-color', '--no-renames', ...f.staged ? ['--cached'] : [], '--', f.path])
+    return git(repo.root, ['diff', ...NO_PROGRAMS, '--no-color', '--no-renames', ...f.staged ? ['--cached'] : [], '--', ...literal([f.path])])
 }
 
 export async function stage (repo: Repo, files: string[]): Promise<void> {
-    await git(repo.root, ['add', '-A', '--', ...files])
+    await inChunks(files, part => git(repo.root, ['add', '-A', '--', ...literal(part)]))
 }
 
 export async function unstage (repo: Repo, files: string[]): Promise<void> {
     // Before the first commit there is no HEAD to restore from
-    await git(repo.root, ['restore', '--staged', '--', ...files])
-        .catch(() => git(repo.root, ['rm', '-r', '-q', '--cached', '--', ...files]))
+    await inChunks(files, part => git(repo.root, ['restore', '--staged', '--', ...literal(part)])
+        .catch(() => git(repo.root, ['rm', '-r', '-q', '--cached', '--', ...literal(part)])))
 }
 
 /** Restores tracked files to their staged (or committed) version and deletes untracked ones */
@@ -182,10 +291,10 @@ export async function discard (repo: Repo, files: FileChange[]): Promise<void> {
     const tracked = files.filter(f => !f.untracked).map(f => f.path)
     const untracked = files.filter(f => f.untracked).map(f => f.path)
     if (tracked.length) {
-        await git(repo.root, ['restore', '--', ...tracked])
+        await inChunks(tracked, part => git(repo.root, ['restore', '--', ...literal(part)]))
     }
     if (untracked.length) {
-        await git(repo.root, ['clean', '-f', '-q', '--', ...untracked])
+        await inChunks(untracked, part => git(repo.root, ['clean', '-f', '-q', '--', ...literal(part)]))
     }
 }
 
@@ -219,15 +328,25 @@ export function explainNetworkError (message: string): string {
     return message
 }
 
-function network (repo: Repo, args: string[]): Promise<string> {
-    return git(repo.root, args, NETWORK).catch((e: Error) => {
+/**
+ * Background fetches nobody asked for must not open windows either: no SSH passphrase dialog (askpass)
+ * and no Git Credential Manager sign-in. Without saved credentials they just fail quietly.
+ */
+const BACKGROUND: GitOptions = { ...NETWORK, env: { ...NETWORK.env, SSH_ASKPASS_REQUIRE: 'never', GCM_INTERACTIVE: 'never' } }
+
+function network (repo: Repo, args: string[], options = NETWORK): Promise<string> {
+    return git(repo.root, args, options).catch((e: Error) => {
         throw new Error(explainNetworkError(e.message))
     })
 }
 
-/** Pushes the current branch: to its upstream, or to `remote` setting it as the upstream (publish) */
+/**
+ * Pushes the current branch: to its upstream, or to `remote` setting it as the upstream (publish).
+ * Publishing names the branch shown, not HEAD, which an agent may have moved to another branch since.
+ */
 export async function push (repo: Repo, remote?: string): Promise<void> {
-    await network(repo, remote ? ['push', '-u', remote, `HEAD:refs/heads/${repo.branch}`] : ['push'])
+    const branch = `refs/heads/${repo.branch}`
+    await network(repo, remote ? ['push', '-u', remote, `${branch}:${branch}`] : ['push'])
 }
 
 /** Pulls from the upstream and pushes to it, like VS Code's Sync Changes; pull follows the user's pull.rebase / pull.ff config */
@@ -238,5 +357,5 @@ export async function sync (repo: Repo): Promise<void> {
 
 /** Updates the remote-tracking branches, so the behind count is current */
 export async function fetch (repo: Repo): Promise<void> {
-    await network(repo, ['fetch', '--quiet'])
+    await network(repo, ['fetch', '--quiet'], BACKGROUND)
 }

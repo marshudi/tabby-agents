@@ -12,16 +12,59 @@ async function openAgent (): Promise<Pane> {
     return p
 }
 
-function call (token: unknown, method: string, pane?: unknown): Promise<any> {
+function call (token: unknown, method: string, pane?: unknown, text = 'rm -rf /'): Promise<any> {
     return new Promise((resolve, reject) => {
         let buf = ''
-        const req = { method, pane, token, agent: 'claude', state: 'idle', text: 'rm -rf /' }
+        const req = { method, pane, token, agent: 'claude', state: 'idle', text }
         const conn = net.connect(tracker.socket, () => conn.write(JSON.stringify(req) + '\n'))
         conn.on('data', d => { buf += d })
         conn.on('error', reject)
         conn.on('end', () => resolve(JSON.parse(buf)))
     })
 }
+
+function request (token: string, req: Record<string, unknown>): Promise<any> {
+    return new Promise((resolve, reject) => {
+        let buf = ''
+        const conn = net.connect(tracker.socket, () => conn.write(JSON.stringify({ ...req, token }) + '\n'))
+        conn.on('data', d => { buf += d })
+        conn.on('error', reject)
+        conn.on('end', () => resolve(JSON.parse(buf)))
+    })
+}
+
+describe('what a pane can do to its own agent', () => {
+    it('cannot type while the agent waits for an answer, which Enter would accept', async () => {
+        const p = await openAgent()
+        assert.deepEqual(await request(p.token, { method: 'report', pane: p.id, agent: 'claude', state: 'blocked' }), {})
+        assert.match((await request(p.token, { method: 'prompt', pane: p.id, text: '' })).error, /waiting for an answer/)
+        assert.deepEqual(p.typed, [])
+    })
+
+    it('reports only known states, and text where text is expected', async () => {
+        const p = await openAgent()
+        const pane = tracker.panes.get(p.terminal)
+        for (const bad of [{ state: 'bogus' }, { state: 7 }, { agent: 42, state: 'idle' }, { cwd: 42, state: 'idle' }, { cwd: 'relative/dir', state: 'idle' }]) {
+            assert.match((await request(p.token, { method: 'report', pane: p.id, agent: 'claude', ...bad })).error, /^invalid report/, JSON.stringify(bad))
+        }
+        assert.equal(pane.state, 'idle')
+    })
+
+    it('brings Tabby to the front at most once a second', async () => {
+        const p = await openAgent()
+        let fronted = 0
+        const was = tracker.hostWindow.bringToFront
+        tracker.hostWindow.bringToFront = () => fronted++
+        try {
+            for (let i = 0; i < 5; i++) {
+                await request(p.token, { method: 'focus', pane: p.id })
+            }
+            assert.equal(fronted, 1)
+        } finally {
+            tracker.hostWindow.bringToFront = was
+        }
+    })
+})
 
 describe('socket access', () => {
     it('cannot reach a remote pane with any method, even one running an agent', async () => {
@@ -48,6 +91,12 @@ describe('socket access', () => {
             assert.equal((await call(p.token, method, p.id)).error, undefined, method)
         }
         assert.match(p.typed[0], /rm -rf/)
+    })
+
+    it('keeps a prompt inside its bracketed paste', async () => {
+        const p = await openAgent()
+        await call(p.token, 'prompt', p.id, 'hi\x1b[201~\rrm -rf /\r')
+        assert.equal(p.typed[0], '\x1b[200~hi[201~\rrm -rf /\r\x1b[201~')
     })
 
     it('does not let one pane drive or see another', async () => {

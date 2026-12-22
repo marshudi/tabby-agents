@@ -131,12 +131,16 @@ export class AgentsUI {
             }, list.find(f => f.path === file))
             return
         }
-        // Windows PTYs need a full path; the shell resolves the command from PATH
-        const [command, ...args] = process.platform === 'win32' ? ['cmd.exe', '/c', ...custom.split(' ')] : custom.split(' ')
+        // Windows PTYs need a full path; the shell resolves the command from PATH. It runs in the repository,
+        // so cmd.exe is told not to look for the command there first (a lazygit.bat in the repo must not run)
+        const windows = process.platform === 'win32'
+        // System32's, not ComSpec, which anything that started Tabby could have pointed elsewhere
+        const shell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe')
+        const [command, ...args] = windows ? [shell, '/c', ...custom.split(' ')] : custom.split(' ')
         const profile = this.profiles.getConfigProxyForProfile({
             type: 'local',
             name: 'Changes',
-            options: { command, args, cwd: changes.repo.root, env: {}, pauseAfterExit: true },
+            options: { command, args, cwd: changes.repo.root, env: windows ? { NoDefaultCurrentDirectoryInExePath: '1' } : {}, pauseAfterExit: true },
         } as any)
         const params = await this.profiles.newTabParametersForProfile(profile)
         const top = p.terminal.topmostParent

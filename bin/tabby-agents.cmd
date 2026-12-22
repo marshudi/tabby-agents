@@ -1,1 +1,1 @@
-@node "%~dp0tabby-agent.js" %*
+@node "%~dp0tabby-agents.js" %*

@@ -50,6 +50,20 @@ describe('agent socket', () => {
         assert.equal(seen.length, count)
     })
 
+    it('receives long non-ASCII prompts intact, however the socket splits them', async () => {
+        const text = 'مرحبا بالعالم '.repeat(20_000)
+        await send(JSON.stringify({ method: 'prompt', token, text }) + '\n')
+        assert.equal(seen.at(-1).text, text)
+    })
+
+    it('removes its socket file when closed (Unix)', { skip: process.platform === 'win32' }, async () => {
+        const other = socketPath()
+        const closing = await serve(other, () => undefined, async () => null, () => null)
+        assert.ok(fs.existsSync(other))
+        await new Promise(resolve => closing.close(resolve))
+        assert.ok(!fs.existsSync(other))
+    })
+
     it('returns handler errors as messages', async () => {
         assert.deepEqual(await send(JSON.stringify({ method: 'fail', token }) + '\n'), { error: 'boom' })
     })
@@ -65,7 +79,7 @@ describe('agent socket', () => {
     })
 
     it('is reachable from the CLI with the environment Tabby gives its shells', async () => {
-        const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'tabby-agent.js')
+        const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'tabby-agents.js')
         const run = (env: Record<string, string>) => new Promise<{ code: number, out: string }>(resolve => execFile(
             process.execPath, [cli, 'list'], { env: { ...process.env, TABBY_AGENT_SOCK: socket, ...env } },
             (error, stdout, stderr) => resolve({ code: error ? 1 : 0, out: stdout + stderr }),

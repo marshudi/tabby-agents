@@ -10,6 +10,18 @@ import { makeLauncherExecutable, newToken, serve, shellEnv, socketPath, tokenMat
 import { AgentState, nextState, readScreen, tabState, titleState, turnEnded, turnStarted } from './state'
 import { TitleSignal, Turn, applyEvent, applyState, isOwner, newTurn, turnState } from './turn'
 
+/** States `tabby-agents report` accepts; `end` releases the pane */
+const REPORT_STATES = ['idle', 'working', 'blocked', 'done', 'end']
+/** `focus` brings Tabby to the front at most this often, so a pane can't keep stealing focus */
+const FRONT_INTERVAL = 1000
+
+/** Whether a report's fields have the types they are used as: a state from the list, a name, an absolute folder */
+function validReport (req: any): boolean {
+    return (req.state === undefined || REPORT_STATES.includes(req.state))
+        && (req.agent === undefined || typeof req.agent === 'string')
+        && (req.cwd === undefined || typeof req.cwd === 'string' && path.isAbsolute(req.cwd))
+}
+
 export type { AgentState }
 
 const SCAN_LINES = 15
@@ -83,6 +95,7 @@ export class AgentTracker {
     /** Original colors of the panes we colored: a split tab passes its color on to every pane in it */
     private savedColors = new Map<BaseTabComponent, string|null>()
     private nextId = 1
+    private lastFront = 0
 
     constructor (
         private app: AppService,
@@ -98,6 +111,8 @@ export class AgentTracker {
         this.patchSpawn(pty)
         makeLauncherExecutable()
         serve(this.socket, token => this.authenticate(token), (req, caller) => this.zone.run(() => this.handle(req, caller)), e => this.log.error('socket:', e))
+            // Closing removes a Unix socket's file (Node does on close), which would otherwise stay in the temp folder
+            .then(server => window.addEventListener('beforeunload', () => server.close()))
             .catch(e => this.log.error('Could not start the agent socket; hooks and the CLI will not work:', e))
         hostWindow.windowFocused$.subscribe(() => this.panes.forEach(p => this.seen(p)))
         app.activeTabChange$.subscribe(() => this.panes.forEach(p => this.seen(p)))
@@ -262,8 +277,9 @@ export class AgentTracker {
         }
     }
 
+    /** Pasted, not typed: without ESC the text can't end the paste early and send the rest as keystrokes */
     send (p: AgentPane, text: string): void {
-        p.terminal.sendInput(`\x1b[200~${text}\x1b[201~`)
+        p.terminal.sendInput(`\x1b[200~${text.replace(/\x1b/g, '')}\x1b[201~`)
         setTimeout(() => p.terminal.sendInput('\r'), 150)
     }
 
@@ -406,7 +422,7 @@ export class AgentTracker {
             return
         }
         try {
-            const to = await snapshot(base.repo)
+            const to = await snapshot(base.repo, base.tree)
             const list = await fileChanges(base.repo, base.tree, to)
             this.zone.run(() => {
                 p.changes = { ...totals(list), list, repo: base.repo, from: base.tree, to }
@@ -427,7 +443,10 @@ export class AgentTracker {
             return cached.repo
         }
         const repo = await findRepo(cwd)
-        p.repo = { cwd, repo }
+        // A folder that is not a repository yet may become one (git init), so only repositories are remembered
+        if (repo) {
+            p.repo = { cwd, repo }
+        }
         return repo
     }
 
@@ -568,6 +587,9 @@ export class AgentTracker {
             case 'get':
                 return this.describe(p)
             case 'report':
+                if (!validReport(req)) {
+                    throw new Error('invalid report')
+                }
                 if (req.event && !isOwner(p.turn, req)) {
                     return {}
                 }
@@ -602,10 +624,17 @@ export class AgentTracker {
                 }
                 return {}
             case 'prompt':
+                // Enter would answer the question on screen, usually by accepting its default
+                if (p.state === 'blocked') {
+                    throw new Error('the agent is waiting for an answer; answer it in its pane')
+                }
                 this.send(p, String(req.text))
                 return {}
             case 'focus':
-                this.hostWindow.bringToFront()
+                if (Date.now() - this.lastFront >= FRONT_INTERVAL) {
+                    this.lastFront = Date.now()
+                    this.hostWindow.bringToFront()
+                }
                 this.focus(p)
                 return {}
             case 'wait':

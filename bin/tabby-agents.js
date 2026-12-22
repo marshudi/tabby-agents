@@ -10,13 +10,13 @@ const SOCK = process.env.TABBY_AGENT_SOCK
 const SELF = process.env.TABBY_AGENT_PANE
 const TOKEN = process.env.TABBY_AGENT_TOKEN
 const USAGE = `usage:
-  tabby-agent list                                  the agent in this pane
-  tabby-agent get <pane|self>                       a pane can only address itself
-  tabby-agent prompt <pane> <text...> [--wait]      type a prompt into an agent
-  tabby-agent wait <pane> [--until s1,s2] [--timeout ms]
-  tabby-agent focus <pane>
-  tabby-agent report <state> [--agent name] [--activity text] [--task text]   idle|working|blocked|end
-  tabby-agent hook <agent>                          agent hook entry point (reads JSON on stdin)`
+  tabby-agents list                                  the agent in this pane
+  tabby-agents get <pane|self>                       a pane can only address itself
+  tabby-agents prompt <pane> <text...> [--wait]      type a prompt into an agent
+  tabby-agents wait <pane> [--until s1,s2] [--timeout ms]
+  tabby-agents focus <pane>
+  tabby-agents report <state> [--agent name] [--activity text] [--task text]   idle|working|blocked|end
+  tabby-agents hook <agent>                          agent hook entry point (reads JSON on stdin)`
 
 /** Background work that Claude Code waits for; shells and monitors can run forever */
 const AWAITED_TASKS = ['subagent', 'workflow', 'MCP task']
@@ -28,6 +28,8 @@ function call (req, timeout = 3000) {
         }
         let buf = ''
         const conn = net.connect(SOCK, () => conn.write(JSON.stringify({ ...req, token: TOKEN }) + '\n'))
+        // Decodes across chunks, so a character split between two of them arrives whole
+        conn.setEncoding('utf8')
         const timer = timeout && setTimeout(() => { conn.destroy(); reject(new Error('timeout')) }, timeout)
         conn.on('data', d => { buf += d })
         conn.on('error', e => { clearTimeout(timer); reject(e) })
@@ -173,9 +175,9 @@ async function main (args) {
 
 if (require.main === module) {
     main(process.argv.slice(2)).catch(e => {
-        console.error(`tabby-agent: ${e.message}`)
+        console.error(`tabby-agents: ${e.message}`)
         process.exitCode = 1
     })
 }
 
-module.exports = { claudeReport }
+module.exports = { claudeReport, main }

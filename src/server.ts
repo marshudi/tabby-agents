@@ -46,10 +46,12 @@ export function serve (socket: string, authenticate: Authenticator, handle: Hand
     const server = net.createServer(conn => {
         let buf = ''
         const reply = (res: unknown) => conn.end(JSON.stringify(res ?? {}) + '\n')
+        // Decodes across chunks, so a character split between two of them arrives whole
+        conn.setEncoding('utf8')
         conn.setTimeout(REQUEST_TIMEOUT, () => conn.destroy())
         conn.on('error', () => null)
         conn.on('data', (chunk): void => {
-            buf += chunk.toString()
+            buf += chunk
             if (buf.length > MAX_REQUEST) {
                 conn.removeAllListeners('data')
                 reply({ error: 'request too large' })
@@ -96,7 +98,7 @@ export function serve (socket: string, authenticate: Authenticator, handle: Hand
     })
 }
 
-/** The plugin's CLI launchers (tabby-agent.cmd, tabby-agent), next to the bundle in dist/ */
+/** The plugin's CLI launchers (tabby-agents.cmd, tabby-agents), next to the bundle in dist/ */
 export function binDir (): string {
     return path.join(__dirname, '..', 'bin')
 }
@@ -115,6 +117,6 @@ export function shellEnv (env: Record<string, string|undefined>, vars: Record<st
 /** npm marks only package.json "bin" entries executable; the sh launcher needs it too */
 export function makeLauncherExecutable (bin = binDir()): void {
     if (process.platform !== 'win32') {
-        try { fs.chmodSync(path.join(bin, 'tabby-agent'), 0o755) } catch { }
+        try { fs.chmodSync(path.join(bin, 'tabby-agents'), 0o755) } catch { }
     }
 }

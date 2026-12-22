@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { afterEach, describe, it, mock } from 'node:test'
 import { Pane, openLocal, tracker } from './harness.ts'
 
-const { claudeReport } = createRequire(import.meta.url)('../bin/tabby-agent.js')
+const { claudeReport } = createRequire(import.meta.url)('../bin/tabby-agents.js')
 /** Hook events and titles of real sessions, recorded with Claude Code 2.1.355: [seconds, kind, payload] */
 const sessions: Record<string, [number, 'hook'|'title', any][]> = JSON.parse(fs.readFileSync(new URL('./fixtures/claude-sessions.json', import.meta.url), 'utf8'))
 /** Time a hook process needs to deliver its event */

@@ -8,7 +8,7 @@ export interface TitleSignal {
     spun: boolean
 }
 
-/** A Claude Code hook event, as forwarded by `tabby-agent hook` */
+/** A Claude Code hook event, as forwarded by `tabby-agents hook` */
 export interface HookEvent {
     event: string
     /** When the hook process started: reports can arrive out of order */
@@ -164,7 +164,7 @@ export function applyEvent (turn: Turn, e: HookEvent): boolean {
     return true
 }
 
-/** Applies a plain state from `tabby-agent report` */
+/** Applies a plain state from `tabby-agents report` */
 export function applyState (turn: Turn, state: AgentState, at: number): void {
     turn.waiting.clear()
     mark(turn, at, state === 'working' || state === 'blocked')

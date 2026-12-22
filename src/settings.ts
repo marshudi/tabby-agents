@@ -98,7 +98,7 @@ export function restoreTabIcons (config: ConfigService): void {
         <div class="form-line">
             <div class="header">
                 <div class="title">Auto fetch</div>
-                <div class="description">Minutes between background fetches of the panel's repositories while Tabby has focus, so the incoming (↓) count is current. 0 turns it off.</div>
+                <div class="description">Minutes between background fetches of the panel's repositories while Tabby has focus, so the incoming (↓) count is current. Off (0) by default: fetching contacts your remotes. Never asks for credentials.</div>
             </div>
             <input class="form-control" type="number" min="0" style="max-width: 100px" [(ngModel)]="config.store.agents.autoFetchMinutes" (ngModelChange)="config.save()">
         </div>
